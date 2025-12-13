@@ -22,45 +22,66 @@ def live_scan():
     time.sleep(2.0)
 
     rotate_code = None 
+    total_frames = 0
+    SKIP_FRAMES = 5
+    screenCnt = None
+    
+    FPS_INTERVAL = 30
+    frame_count = 0
+    start_time = time.time()
+    avg_fps = 0
 
     while True:
         frame = vs.read()
         if frame is None:
             break
-        orig = frame.copy()
 
+        orig = frame.copy()
         frame = imutils.resize(frame, height=500)
 
         if rotate_code is not None:
             frame = cv2.rotate(frame, rotate_code)
 
-        ratio = orig.shape[0] / 500.0
+        if total_frames % SKIP_FRAMES == 0:
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            gray = cv2.GaussianBlur(gray, (5, 5), 0)
+            edged = cv2.Canny(gray, 75, 200)
 
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        gray = cv2.GaussianBlur(gray, (5, 5), 0)
-        edged = cv2.Canny(gray, 75, 200)
+            kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
+            edged = cv2.dilate(edged, kernel, iterations=1)
 
-        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
-        edged = cv2.dilate(edged, kernel, iterations=1)
+            cnts = cv2.findContours(edged.copy(), cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+            cnts = imutils.grab_contours(cnts)
+            cnts = sorted(cnts, key=cv2.contourArea, reverse=True)[:5]
 
-        cnts = cv2.findContours(edged.copy(), cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
-        cnts = imutils.grab_contours(cnts)
-        cnts = sorted(cnts, key=cv2.contourArea, reverse=True)[:5]
-
-        screenCnt = None
-        for c in cnts:
-            peri = cv2.arcLength(c, True)
-            approx = cv2.approxPolyDP(c, 0.02 * peri, True)
-            if len(approx) == 4:
-                screenCnt = approx
-                break
-
+            new_screenCnt = None
+            for c in cnts:
+                peri = cv2.arcLength(c, True)
+                approx = cv2.approxPolyDP(c, 0.02 * peri, True)
+                if len(approx) == 4:
+                    new_screenCnt = approx
+                    break
+            
+            screenCnt = new_screenCnt
+        
         if screenCnt is not None:
             cv2.drawContours(frame, [screenCnt], -1, (0, 255, 0), 2)
+        
+        # calc fps
+        frame_count += 1
+        if frame_count >= FPS_INTERVAL:
+            elapsed_time = time.time() - start_time
+            avg_fps = frame_count / elapsed_time 
+            frame_count = 0
+            start_time = time.time()
+
+        cv2.putText(frame, f"FPS: {int(avg_fps)}", (10, 30), 
+            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
         
         cv2.imshow("Document Scanner (r - rotate, s - scan, q - quit)", frame)
 
         key = cv2.waitKey(1) & 0xFF
+        total_frames += 1
 
         # --- CAPTURE LOGIC ---
         if key == ord("s") and screenCnt is not None:
